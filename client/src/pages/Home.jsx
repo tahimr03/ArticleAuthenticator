@@ -29,8 +29,8 @@ export default function Home() {
       <section className="hero">
         <h1>Find cross-checked scholarly articles</h1>
         <p className="lede">
-          Describe your study focus. We pull real works from Crossref, ask the model to pick reputable venues and
-          compare what the abstracts suggest, then save links under an AI-labeled topic in{" "}
+          Ask a question in plain language. We merge Crossref and Semantic Scholar, pick three papers, and (with an API
+          key) return a short evidence-based summary. Results save under an AI-labeled topic in{" "}
           <Link to="/found">Found studies</Link>.
         </p>
       </section>
@@ -42,7 +42,7 @@ export default function Home() {
           rows={3}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="e.g. cognitive benefits of bilingualism in older adults"
+          placeholder="e.g. Does sleep improve memory?"
           required
         />
         <div className="row">
@@ -61,9 +61,9 @@ export default function Home() {
               Open library →
             </Link>
           </div>
-          {result.consensus_note ? <p className="consensus">{result.consensus_note}</p> : null}
+          {result.summary ? <p className="summary-block">{result.summary}</p> : null}
           <ul className="article-list">
-            {result.articles.map((a) => (
+            {(result.studies || result.articles || []).map((a) => (
               <li key={a.url} className={a.trustworthy ? "article trustworthy" : "article"}>
                 <div className="article-top">
                   <span className={`pill ${a.trustworthy ? "ok" : "warn"}`}>
@@ -73,7 +73,12 @@ export default function Home() {
                     {a.title}
                   </a>
                 </div>
-                <div className="meta">{a.source_name}</div>
+                <div className="meta">
+                  {a.source_name}
+                  {Array.isArray(a.provenance) && a.provenance.length ? (
+                    <span className="prov"> · {a.provenance.join(" + ")}</span>
+                  ) : null}
+                </div>
                 {a.trust_reason ? <p className="reason">{a.trust_reason}</p> : null}
               </li>
             ))}

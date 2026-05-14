@@ -1,96 +1,134 @@
-const Database = require("better-sqlite3");
-const path = require("path");
-const fs = require("fs");
+const { Pool } = require("pg");
 
-const dataDir = path.join(__dirname, "data");
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
+let pool;
+
+function requirePool() {
+  if (!pool) throw new Error("Database not initialized; call initDb() first");
+  return pool;
 }
 
-const dbPath = process.env.SQLITE_PATH || path.join(dataDir, "articles.db");
-const db = new Database(dbPath);
+async function initDb() {
+  if (!process.env.DATABASE_URL) {
+    throw new Error(
+      "DATABASE_URL is required. Example: postgresql://postgres:postgres@localhost:5432/articleauth"
+    );
+  }
+  pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 12 });
 
-db.pragma("journal_mode = WAL");
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS topics (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS topics (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
+    CREATE TABLE IF NOT EXISTS study_collections (
+      id SERIAL PRIMARY KEY,
+      topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+      query_label TEXT NOT NULL,
+      ai_summary TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
 
-  CREATE TABLE IF NOT EXISTS study_collections (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    topic_id INTEGER NOT NULL,
-    query_label TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    FOREIGN KEY (topic_id) REFERENCES topics(id) ON DELETE CASCADE
-  );
+    CREATE TABLE IF NOT EXISTS articles (
+      id SERIAL PRIMARY KEY,
+      collection_id INTEGER NOT NULL REFERENCES study_collections(id) ON DELETE CASCADE,
+      url TEXT NOT NULL,
+      title TEXT,
+      source_name TEXT,
+      publisher TEXT,
+      is_trustworthy BOOLEAN NOT NULL DEFAULT FALSE,
+      trust_reason TEXT,
+      consensus_note TEXT,
+      provenance TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
 
-  CREATE TABLE IF NOT EXISTS articles (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    collection_id INTEGER NOT NULL,
-    url TEXT NOT NULL,
-    title TEXT,
-    source_name TEXT,
-    publisher TEXT,
-    is_trustworthy INTEGER NOT NULL DEFAULT 0,
-    trust_reason TEXT,
-    consensus_note TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    FOREIGN KEY (collection_id) REFERENCES study_collections(id) ON DELETE CASCADE
-  );
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_collections_topic ON study_collections(topic_id);
+    CREATE INDEX IF NOT EXISTS idx_articles_collection ON articles(collection_id);
+  `);
 
-  CREATE INDEX IF NOT EXISTS idx_collections_topic ON study_collections(topic_id);
-  CREATE INDEX IF NOT EXISTS idx_articles_collection ON articles(collection_id);
-`);
+  await pool.query(`
+    ALTER TABLE study_collections ADD COLUMN IF NOT EXISTS ai_summary TEXT;
+    ALTER TABLE articles ADD COLUMN IF NOT EXISTS provenance TEXT;
+  `);
+}
 
-function getOrCreateTopic(name) {
+async function getOrCreateTopic(name) {
   const trimmed = name.trim();
   if (!trimmed) throw new Error("Topic name required");
-  const existing = db.prepare("SELECT id, name FROM topics WHERE name = ?").get(trimmed);
-  if (existing) return existing;
-  const info = db.prepare("INSERT INTO topics (name) VALUES (?)").run(trimmed);
-  return { id: info.lastInsertRowid, name: trimmed };
+  const p = requirePool();
+  const found = await p.query("SELECT id, name FROM topics WHERE name = $1", [trimmed]);
+  if (found.rows[0]) return found.rows[0];
+  const ins = await p.query("INSERT INTO topics (name) VALUES ($1) RETURNING id, name", [trimmed]);
+  return ins.rows[0];
 }
 
-function createCollection(topicId, queryLabel) {
-  const info = db
-    .prepare("INSERT INTO study_collections (topic_id, query_label) VALUES (?, ?)")
-    .run(topicId, queryLabel.trim());
-  return info.lastInsertRowid;
-}
-
-function insertArticle(row) {
-  db.prepare(
-    `INSERT INTO articles (collection_id, url, title, source_name, publisher, is_trustworthy, trust_reason, consensus_note)
-     VALUES (@collection_id, @url, @title, @source_name, @publisher, @is_trustworthy, @trust_reason, @consensus_note)`
-  ).run(row);
-}
-
-function getTopicTree() {
-  const topics = db.prepare("SELECT id, name, created_at FROM topics ORDER BY name COLLATE NOCASE").all();
-  const collectionsStmt = db.prepare(
-    "SELECT id, query_label, created_at FROM study_collections WHERE topic_id = ? ORDER BY datetime(created_at) DESC"
+async function createCollection(topicId, queryLabel, aiSummary) {
+  const p = requirePool();
+  const ins = await p.query(
+    `INSERT INTO study_collections (topic_id, query_label, ai_summary) VALUES ($1, $2, $3) RETURNING id`,
+    [topicId, queryLabel.trim(), aiSummary || null]
   );
-  const articlesStmt = db.prepare(
-    `SELECT id, url, title, source_name, is_trustworthy, trust_reason, consensus_note
-     FROM articles WHERE collection_id = ? ORDER BY id`
-  );
+  return ins.rows[0].id;
+}
 
-  return topics.map((t) => {
-    const collections = collectionsStmt.all(t.id).map((c) => ({
-      ...c,
-      articles: articlesStmt.all(c.id),
-    }));
-    return { ...t, collections };
-  });
+async function insertArticle(row) {
+  const p = requirePool();
+  await p.query(
+    `INSERT INTO articles (collection_id, url, title, source_name, publisher, is_trustworthy, trust_reason, consensus_note, provenance)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    [
+      row.collection_id,
+      row.url,
+      row.title,
+      row.source_name,
+      row.publisher,
+      Boolean(row.is_trustworthy),
+      row.trust_reason,
+      row.consensus_note,
+      row.provenance || null,
+    ]
+  );
+}
+
+async function getTopicTree() {
+  const p = requirePool();
+  const topics = await p.query("SELECT id, name, created_at FROM topics ORDER BY LOWER(name)");
+  const out = [];
+  for (const t of topics.rows) {
+    const cols = await p.query(
+      `SELECT id, query_label, ai_summary, created_at FROM study_collections WHERE topic_id = $1 ORDER BY created_at DESC`,
+      [t.id]
+    );
+    const collections = [];
+    for (const c of cols.rows) {
+      const arts = await p.query(
+        `SELECT id, url, title, source_name, is_trustworthy, trust_reason, consensus_note, provenance
+         FROM articles WHERE collection_id = $1 ORDER BY id`,
+        [c.id]
+      );
+      collections.push({ ...c, articles: arts.rows });
+    }
+    out.push({ ...t, collections });
+  }
+  return out;
+}
+
+async function closeDb() {
+  if (pool) {
+    await pool.end();
+    pool = null;
+  }
 }
 
 module.exports = {
-  db,
+  initDb,
   getOrCreateTopic,
   createCollection,
   insertArticle,
   getTopicTree,
+  closeDb,
 };

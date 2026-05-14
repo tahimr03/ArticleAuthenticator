@@ -100,24 +100,29 @@ export default function FoundStudies() {
                           <span className="collection-meta">{new Date(c.created_at).toLocaleString()}</span>
                         </button>
                         {collOpen ? (
-                          <ul className="links">
-                            {c.articles.map((a, idx) => (
-                              <li key={a.id}>
-                                <a href={a.url} target="_blank" rel="noreferrer">
-                                  {a.title || a.url}
-                                </a>
-                                <span className="src">{a.source_name}</span>
-                                {a.consensus_note && idx === 0 ? (
-                                  <p className="consensus-inline">{a.consensus_note}</p>
-                                ) : null}
-                                {a.trust_reason ? (
-                                  <p className="trust">
-                                    <strong>{a.is_trustworthy ? "Trusted" : "Review"}:</strong> {a.trust_reason}
-                                  </p>
-                                ) : null}
-                              </li>
-                            ))}
-                          </ul>
+                          <div className="collection-body">
+                            {c.ai_summary ? <p className="collection-summary">{c.ai_summary}</p> : null}
+                            <ul className="links">
+                              {c.articles.map((a) => (
+                                <li key={a.id}>
+                                  <a href={a.url} target="_blank" rel="noreferrer">
+                                    {a.title || a.url}
+                                  </a>
+                                  <span className="src">
+                                    {a.source_name}
+                                    {a.provenance ? (
+                                      <span className="prov-tag"> · {a.provenance.replace(/;/g, " + ")}</span>
+                                    ) : null}
+                                  </span>
+                                  {a.trust_reason ? (
+                                    <p className="trust">
+                                      <strong>{a.is_trustworthy ? "Trusted" : "Review"}:</strong> {a.trust_reason}
+                                    </p>
+                                  ) : null}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
                         ) : null}
                       </li>
                     );

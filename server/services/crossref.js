@@ -22,6 +22,8 @@ function normalizeWork(item) {
   const container = item["container-title"]?.[0] || null;
   const publisher = item.publisher || null;
   const type = item.type || "journal-article";
+  const parts = item["published-print"]?.["date-parts"]?.[0] || item["published-online"]?.["date-parts"]?.[0];
+  const year = parts?.[0] || null;
 
   return {
     url,
@@ -31,6 +33,7 @@ function normalizeWork(item) {
     publisher,
     doi: item.DOI || null,
     abstract: typeof item.abstract === "string" ? stripTags(item.abstract) : "",
+    year,
   };
 }
 
@@ -42,7 +45,7 @@ async function searchWorks(query, rows = 20) {
   const params = new URLSearchParams({
     query,
     rows: String(rows),
-    select: "DOI,title,author,link,container-title,publisher,type,abstract",
+    select: "DOI,title,author,link,container-title,publisher,type,abstract,published-print,published-online",
   });
   const res = await fetch(`${CROSSREF}?${params}`, {
     headers: {

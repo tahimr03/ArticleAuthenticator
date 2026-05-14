@@ -2,6 +2,7 @@ require("dotenv").config();
 
 const express = require("express");
 const cors = require("cors");
+const { initDb } = require("./db");
 const discoverRoutes = require("./routes/discover");
 
 const app = express();
@@ -17,6 +18,13 @@ app.use("/api", discoverRoutes);
 
 const PORT = Number(process.env.PORT) || 5050;
 
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-});
+initDb()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`Server running on port ${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error("Database init failed:", err.message);
+    process.exit(1);
+  });

@@ -1,6 +1,8 @@
 const express = require("express");
 const { searchWorks } = require("../services/crossref");
-const { classifyTopic, evaluateConsensus } = require("../services/aiDiscover");
+const { searchPapers } = require("../services/semanticScholar");
+const { mergeScholarly } = require("../services/scholarlyMerge");
+const { classifyTopic, pickThreeStudiesAndSummarize, resolveThreePapers } = require("../services/aiDiscover");
 const { getOrCreateTopic, createCollection, insertArticle, getTopicTree } = require("../db");
 
 const router = express.Router();
@@ -12,75 +14,67 @@ router.post("/discover", async (req, res) => {
       return res.status(400).json({ error: "Missing query" });
     }
 
-    const works = await searchWorks(query, 22);
-    if (!works.length) {
-      return res.status(404).json({ error: "No scholarly works found for that query. Try different keywords." });
+    const [crossrefResult, s2Result] = await Promise.allSettled([
+      searchWorks(query, 18),
+      searchPapers(query, 18),
+    ]);
+
+    const crossrefWorks = crossrefResult.status === "fulfilled" ? crossrefResult.value : [];
+    const s2Works = s2Result.status === "fulfilled" ? s2Result.value : [];
+
+    if (crossrefResult.status === "rejected") console.error("Crossref:", crossrefResult.reason?.message);
+    if (s2Result.status === "rejected") console.error("Semantic Scholar:", s2Result.reason?.message);
+
+    const merged = mergeScholarly(crossrefWorks, s2Works);
+    if (!merged.length) {
+      return res.status(404).json({
+        error: "No scholarly works found from Crossref or Semantic Scholar. Try different keywords.",
+      });
     }
 
     const { topic } = await classifyTopic(query);
-    const evaluation = await evaluateConsensus(query, works);
+    const evaluation = await pickThreeStudiesAndSummarize(query, merged);
+    const triple = resolveThreePapers(merged, evaluation);
 
-    const byIndex = new Map();
-    for (const s of evaluation.selections) {
-      if (typeof s.index === "number" && s.index >= 0 && s.index < works.length) {
-        byIndex.set(s.index, s);
-      }
-    }
+    const topicRow = await getOrCreateTopic(topic);
+    const collectionId = await createCollection(topicRow.id, query, evaluation.summary);
 
-    const withIndex = works.map((w, index) => ({ ...w, index }));
-    const chosen = withIndex
-      .filter((w) => {
-        const sel = byIndex.get(w.index);
-        return sel && sel.trustworthy;
-      })
-      .slice(0, 5);
-
-    let finalList = chosen.slice(0, 5);
-    const used = new Set(finalList.map((f) => f.url));
-    const rest = withIndex.filter((w) => !used.has(w.url));
-    for (const w of rest) {
-      if (finalList.length >= 3) break;
-      finalList.push(w);
-    }
-    finalList = finalList.slice(0, 5);
-
-    const topicRow = getOrCreateTopic(topic);
-    const collectionId = createCollection(topicRow.id, query);
-
-    finalList.forEach((w, i) => {
-      const sel = byIndex.get(w.index);
-      const trustworthy = Boolean(sel?.trustworthy);
-      insertArticle({
+    for (let i = 0; i < triple.length; i++) {
+      const { work, index, sel } = triple[i];
+      const provenance = Array.isArray(work.sources) ? work.sources.join(";") : "";
+      await insertArticle({
         collection_id: collectionId,
-        url: w.url,
-        title: w.title,
-        source_name: w.source_name,
-        publisher: w.publisher || null,
-        is_trustworthy: trustworthy ? 1 : 0,
-        trust_reason:
-          sel?.reason ||
-          (trustworthy ? "Model-selected trustworthy source." : "Added for breadth; review manually."),
-        consensus_note: i === 0 ? evaluation.consensus_note : null,
+        url: work.url,
+        title: work.title,
+        source_name: work.source_name,
+        publisher: work.publisher || null,
+        is_trustworthy: Boolean(sel?.trustworthy),
+        trust_reason: sel?.reason || "Selected from merged scholarly index.",
+        consensus_note: null,
+        provenance,
       });
-    });
+    }
 
     res.json({
+      question: query,
       topic: topicRow.name,
+      summary: evaluation.summary,
+      studies: triple.map(({ work, sel }) => ({
+        url: work.url,
+        title: work.title,
+        source_name: work.source_name,
+        trustworthy: Boolean(sel?.trustworthy),
+        trust_reason: sel?.reason,
+        provenance: work.sources || [],
+      })),
       collectionId,
-      consensus_note: evaluation.consensus_note,
-      articles: finalList.map((w) => {
-        const sel = byIndex.get(w.index);
-        const trustworthy = Boolean(sel?.trustworthy);
-        return {
-          url: w.url,
-          title: w.title,
-          source_name: w.source_name,
-          trustworthy,
-          trust_reason:
-            sel?.reason ||
-            (trustworthy ? "Model-selected trustworthy source." : "Added for breadth; review manually."),
-        };
-      }),
+      articles: triple.map(({ work, sel }) => ({
+        url: work.url,
+        title: work.title,
+        source_name: work.source_name,
+        trustworthy: Boolean(sel?.trustworthy),
+        trust_reason: sel?.reason,
+      })),
     });
   } catch (err) {
     console.error(err);
@@ -88,9 +82,10 @@ router.post("/discover", async (req, res) => {
   }
 });
 
-router.get("/library", (req, res) => {
+router.get("/library", async (req, res) => {
   try {
-    res.json({ topics: getTopicTree() });
+    const topics = await getTopicTree();
+    res.json({ topics });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: err.message || "Library read failed" });

@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "dev:server": "npm run dev --prefix server",
-    "dev:client": "npm run dev --prefix client"
+    "dev:client": "npm run dev --prefix client",
+    "db:up": "docker compose up -d postgres"
   }
 }
