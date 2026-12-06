@@ -17,7 +17,8 @@ function normalizeWork(item) {
   const authors = (item.author || [])
     .slice(0, 6)
     .map((a) => [a.given, a.family].filter(Boolean).join(" "))
-    .filter(Boolean);
+    .filter(Boolean)
+    .join(", ");
 
   const container = item["container-title"]?.[0] || null;
   const publisher = item.publisher || null;
@@ -28,12 +29,13 @@ function normalizeWork(item) {
   return {
     url,
     title,
-    authors,
+    authors: authors || null,
     source_name: container || publisher || type,
     publisher,
     doi: item.DOI || null,
     abstract: typeof item.abstract === "string" ? stripTags(item.abstract) : "",
     year,
+    pub_types: item.type ? [item.type] : [],
   };
 }
 
@@ -49,8 +51,10 @@ async function searchWorks(query, rows = 20) {
   });
   const res = await fetch(`${CROSSREF}?${params}`, {
     headers: {
-      "User-Agent": "ArticleAuthenticator/1.0 (mailto:support@example.com)",
+      // Crossref routes requests with a contact address to its faster "polite" pool.
+      "User-Agent": `ArticleAuthenticator/1.0${process.env.CROSSREF_MAILTO ? ` (mailto:${process.env.CROSSREF_MAILTO})` : ""}`,
     },
+    signal: AbortSignal.timeout(12000),
   });
   if (!res.ok) {
     const text = await res.text();

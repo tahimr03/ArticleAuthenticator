@@ -1,88 +1,255 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
-import { postDiscover } from "../api.js";
-import "./Home.css";
+import { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { api } from "../api.js";
+import { useAuth } from "../auth.jsx";
+import Icon from "../components/Icon.jsx";
+import HeroArt from "../components/HeroArt.jsx";
+import EvidenceGroups from "../components/EvidenceGroups.jsx";
+
+const EXAMPLES = [
+  "Does sleep improve memory?",
+  "Is coffee bad for your heart?",
+  "Do video games affect attention?",
+  "Does exercise help with anxiety?",
+];
+
+const STEPS = [
+  "Searching Crossref…",
+  "Checking Semantic Scholar…",
+  "Reading each paper…",
+  "Separating findings from opinion…",
+  "Writing your summary…",
+];
 
 export default function Home() {
-  const [query, setQuery] = useState("");
+  const { user } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const [query, setQuery] = useState(params.get("q") || "");
   const [loading, setLoading] = useState(false);
+  const [step, setStep] = useState(0);
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
+  const lastRun = useRef("");
+  const resultsRef = useRef(null);
 
-  async function onSubmit(e) {
-    e.preventDefault();
+  async function run(q) {
+    const text = q.trim();
+    if (!text || loading) return;
+    lastRun.current = text;
     setError("");
     setResult(null);
     setLoading(true);
+    setStep(0);
+    setParams({ q: text }, { replace: true });
     try {
-      const data = await postDiscover(query);
+      const data = await api.discover(text);
       setResult(data);
+      requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
     } catch (err) {
-      setError(err.message || "Request failed");
+      setError(err.message);
     } finally {
       setLoading(false);
     }
   }
 
+  // Run automatically when arriving with ?q= (e.g. "Search again" from history, or after signing in).
+  useEffect(() => {
+    const q = params.get("q");
+    if (q && q !== lastRun.current) {
+      setQuery(q);
+      run(q);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
+
+  useEffect(() => {
+    if (!loading) return;
+    const t = setInterval(() => setStep((s) => Math.min(s + 1, STEPS.length - 1)), 1600);
+    return () => clearInterval(t);
+  }, [loading]);
+
+  function onSubmit(e) {
+    e.preventDefault();
+    run(query);
+  }
+
+  function onKeyDown(e) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      run(query);
+    }
+  }
+
+  async function share() {
+    const text = `${result.question}\n\n${result.summary}\n\n${result.studies.map((s) => `• ${s.title} – ${s.url}`).join("\n")}`;
+    try {
+      await navigator.share({ title: result.question, text });
+    } catch {
+      /* user cancelled */
+    }
+  }
+
+  const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+
   return (
     <div className="home">
       <section className="hero">
-        <h1>Find cross-checked scholarly articles</h1>
-        <p className="lede">
-          Ask a question in plain language. We merge Crossref and Semantic Scholar, pick three papers, and (with an API
-          key) return a short evidence-based summary. Results save under an AI-labeled topic in{" "}
-          <Link to="/found">Found studies</Link>.
-        </p>
+        <div className="hero-copy">
+          <p className="eyebrow">Evidence, not opinions</p>
+          <h1>
+            Ask a question. <em>Get research you can trust.</em>
+          </h1>
+          <p className="hero-lede">
+            We search millions of published papers, read the most relevant ones, and separate real scientific findings
+            from opinion, so you know what the evidence actually says.
+          </p>
+        </div>
+        <HeroArt />
       </section>
 
-      <form className="search-card" onSubmit={onSubmit}>
-        <label htmlFor="q">What are you researching?</label>
-        <textarea
-          id="q"
-          rows={3}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="e.g. Does sleep improve memory?"
-          required
-        />
-        <div className="row">
-          <button type="submit" disabled={loading || !query.trim()}>
-            {loading ? "Searching…" : "Discover sources"}
-          </button>
-          {error ? <span className="err">{error}</span> : null}
+      <form className="search-card" onSubmit={onSubmit} role="search">
+        <label htmlFor="q" className="search-label">
+          What would you like to know?
+        </label>
+        <div className="search-field">
+          <Icon name="search" className="search-icon" />
+          <textarea
+            id="q"
+            rows={2}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder="e.g. Does sleep improve memory?"
+            maxLength={500}
+            enterKeyHint="search"
+            autoComplete="off"
+          />
         </div>
+        <div className="search-row">
+          <div className="chips chips-scroll" aria-label="Example questions">
+            {EXAMPLES.map((ex) => (
+              <button
+                key={ex}
+                type="button"
+                className="chip"
+                onClick={() => {
+                  setQuery(ex);
+                  run(ex);
+                }}
+                disabled={loading}
+              >
+                {ex}
+              </button>
+            ))}
+          </div>
+          <button type="submit" className="btn btn-dark btn-lg search-submit" disabled={loading || !query.trim()}>
+            {loading ? "Searching…" : "Find studies"}
+            {!loading ? <Icon name="arrow" size={18} /> : null}
+          </button>
+        </div>
+        {!user ? (
+          <p className="search-hint">
+            <Icon name="bookmark" size={15} />
+            <span>
+              <Link to="/register">Create a free account</Link> to save every search to your history.
+            </span>
+          </p>
+        ) : null}
       </form>
 
-      {result ? (
-        <section className="results" aria-live="polite">
-          <div className="results-head">
-            <h2>Saved under “{result.topic}”</h2>
-            <Link className="ghost-link" to="/found">
-              Open library →
-            </Link>
+      {error ? (
+        <div className="notice notice-error" role="alert">
+          <Icon name="alert" />
+          <div>
+            <p>{error}</p>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => run(query)}>
+              <Icon name="refresh" size={15} /> Try again
+            </button>
           </div>
-          {result.summary ? <p className="summary-block">{result.summary}</p> : null}
-          <ul className="article-list">
-            {(result.studies || result.articles || []).map((a) => (
-              <li key={a.url} className={a.trustworthy ? "article trustworthy" : "article"}>
-                <div className="article-top">
-                  <span className={`pill ${a.trustworthy ? "ok" : "warn"}`}>
-                    {a.trustworthy ? "Trustworthy pick" : "Review"}
-                  </span>
-                  <a href={a.url} target="_blank" rel="noreferrer">
-                    {a.title}
-                  </a>
-                </div>
-                <div className="meta">
-                  {a.source_name}
-                  {Array.isArray(a.provenance) && a.provenance.length ? (
-                    <span className="prov"> · {a.provenance.join(" + ")}</span>
-                  ) : null}
-                </div>
-                {a.trust_reason ? <p className="reason">{a.trust_reason}</p> : null}
-              </li>
-            ))}
-          </ul>
+        </div>
+      ) : null}
+
+      {loading ? (
+        <section className="results" aria-busy="true" aria-live="polite">
+          <p className="loading-step">
+            <span className="spinner" aria-hidden="true" /> {STEPS[step]}
+          </p>
+          <div className="skeleton skeleton-summary" />
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="skeleton skeleton-card" />
+          ))}
+        </section>
+      ) : null}
+
+      {result ? (
+        <section className="results" ref={resultsRef} aria-live="polite">
+          <div className="results-head">
+            <div>
+              <p className="eyebrow">{result.topic}</p>
+              <h2 className="results-question">{result.question}</h2>
+            </div>
+            {canShare ? (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={share}>
+                <Icon name="share" size={15} /> Share
+              </button>
+            ) : null}
+          </div>
+
+          {result.summary ? (
+            <div className="summary">
+              <p className="summary-label">What the studies found</p>
+              <p className="summary-text">{result.summary}</p>
+              <p className="summary-note">
+                Quoted only from papers that report scientific findings, never from opinion pieces. [1], [2]… match the
+                numbered studies below.
+              </p>
+            </div>
+          ) : null}
+
+          <EvidenceGroups studies={result.studies} />
+
+          {result.saved ? (
+            <p className="saved-note">
+              <Icon name="check" size={16} /> Saved to <Link to="/history">your history</Link>.
+            </p>
+          ) : (
+            <div className="notice">
+              <Icon name="bookmark" />
+              <div>
+                <p>
+                  <strong>Want to keep this?</strong> Sign in and we'll save your searches so you can come back to them
+                  anytime.
+                </p>
+                <Link
+                  to="/register"
+                  state={{ from: `/?q=${encodeURIComponent(result.question)}` }}
+                  className="btn btn-dark btn-sm"
+                >
+                  Create free account
+                </Link>
+              </div>
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {!result && !loading ? (
+        <section className="how" aria-label="How it works">
+          <div className="how-step">
+            <span className="how-num">1</span>
+            <h3>Ask in plain English</h3>
+            <p>No jargon needed. Type a question the way you'd ask a friend.</p>
+          </div>
+          <div className="how-step">
+            <span className="how-num">2</span>
+            <h3>We read the papers</h3>
+            <p>We check each source, then read it to separate measured scientific findings from opinion.</p>
+          </div>
+          <div className="how-step">
+            <span className="how-num">3</span>
+            <h3>Read, cite, save</h3>
+            <p>Open the papers, copy a citation in one tap, and keep everything in your history.</p>
+          </div>
         </section>
       ) : null}
     </div>

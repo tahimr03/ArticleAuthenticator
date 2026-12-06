@@ -2,8 +2,12 @@
   "name": "article-authenticator",
   "private": true,
   "scripts": {
+    "install:all": "npm install --prefix server && npm install --prefix client",
     "dev:server": "npm run dev --prefix server",
+    "dev:server:memory": "npm run dev:memory --prefix server",
     "dev:client": "npm run dev --prefix client",
+    "test": "npm test --prefix server",
+    "build": "npm run build --prefix client",
     "db:up": "docker compose up -d postgres"
   }
 }
