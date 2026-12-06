@@ -1,0 +1,29 @@
+# Render Blueprint: one web service (API + built React app) and a free Postgres database.
+# Deploy: Render dashboard -> New -> Blueprint -> pick this repo.
+services:
+  - type: web
+    name: article-authenticator
+    runtime: node
+    plan: free
+    buildCommand: npm ci --prefix server --omit=dev && npm ci --prefix client --include=dev && npm run build --prefix client
+    startCommand: npm start --prefix server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: article-authenticator-db
+          property: connectionString
+      - key: CROSSREF_MAILTO
+        sync: false
+      - key: SEMANTIC_SCHOLAR_API_KEY
+        sync: false
+
+databases:
+  - name: article-authenticator-db
+    plan: free

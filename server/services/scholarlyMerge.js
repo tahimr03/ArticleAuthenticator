@@ -46,6 +46,7 @@ function mergeScholarly(crossrefWorks, semanticScholarPapers) {
       publisher: existing.publisher || work.publisher,
       doi: existing.doi || work.doi,
       year: existing.year || work.year,
+      pub_types: [...new Set([...(existing.pub_types || []), ...(work.pub_types || [])])],
       url: work.url?.includes("doi.org") ? work.url : existing.url || work.url,
       sources: [...sources],
     });

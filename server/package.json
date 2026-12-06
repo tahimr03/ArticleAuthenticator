@@ -1,24 +1,36 @@
 {
   "name": "server",
   "version": "1.0.0",
-  "description": "",
+  "description": "API for Article Authenticator: scholarly search, ranking and per-user history",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
     "dev": "nodemon index.js",
-    "db:up": "docker compose -f ../docker-compose.yml up -d postgres",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev:memory": "nodemon scripts/dev-memory.js",
+    "test": "node --test test/",
+    "db:up": "docker compose -f ../docker-compose.yml up -d postgres"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
-    "nodemon": "^3.1.14",
-    "openai": "^6.37.0",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.3.0",
+    "jsonwebtoken": "^9.0.3",
     "pg": "^8.20.0"
+  },
+  "devDependencies": {
+    "pg-mem": "^3.0.14",
+    "supertest": "^7.3.2",
+    "nodemon": "^3.1.14"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }
