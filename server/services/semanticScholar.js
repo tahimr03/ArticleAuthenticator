@@ -40,8 +40,10 @@ async function searchPapers(query, limit = 15) {
   });
   const res = await fetch(`${S2_SEARCH}?${params}`, {
     headers: {
-      "User-Agent": "ArticleAuthenticator/1.0 (https://github.com; academic research)",
+      "User-Agent": "ArticleAuthenticator/1.0 (academic research)",
+      ...(process.env.SEMANTIC_SCHOLAR_API_KEY ? { "x-api-key": process.env.SEMANTIC_SCHOLAR_API_KEY } : {}),
     },
+    signal: AbortSignal.timeout(12000),
   });
   if (!res.ok) {
     const text = await res.text();

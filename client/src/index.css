@@ -1,40 +1,113 @@
 :root {
-  color-scheme: light dark;
-  --bg: #0f1218;
-  --bg-elevated: #171b24;
-  --border: rgba(255, 255, 255, 0.08);
-  --text: #e8eaef;
-  --muted: #9aa3b5;
-  --accent: #6ee7b7;
-  --accent-dim: rgba(110, 231, 183, 0.15);
-  --warn: #fbbf24;
-  --danger: #f87171;
-  font-family: "DM Sans", system-ui, sans-serif;
-  line-height: 1.5;
-  font-weight: 400;
-  color: var(--text);
-  background: var(--bg);
+  color-scheme: light;
+
+  /* Black & cream palette */
+  --cream: #f6f1e7;
+  --cream-deep: #efe7d8;
+  --paper: #fffdf8;
+  --ink: #1d1b18;
+  --ink-soft: #3a3631;
+  --muted: #6e675d;
+  --line: #e3dacb;
+  --line-strong: #d3c7b3;
+
+  --sage: #4f6b4b;
+  --sage-bg: #e6ede1;
+  --amber: #8a5a17;
+  --amber-bg: #f5e8d2;
+  --danger: #a33a2b;
+  --danger-bg: #f8e4df;
+
+  --radius-sm: 10px;
+  --radius: 16px;
+  --radius-lg: 24px;
+  --shadow-sm: 0 1px 2px rgba(29, 27, 24, 0.05);
+  --shadow: 0 1px 2px rgba(29, 27, 24, 0.04), 0 8px 24px rgba(29, 27, 24, 0.06);
+  --focus: 0 0 0 3px rgba(29, 27, 24, 0.22);
+
+  --serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+  --sans: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --tabbar-h: 64px;
+
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--ink);
+  background: var(--cream);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
 body {
   margin: 0;
   min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--cream);
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.2;
+  margin: 0;
+}
+
+p {
+  margin: 0;
 }
 
 a {
-  color: var(--accent);
+  color: var(--ink);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 
-button {
-  font: inherit;
-  cursor: pointer;
-}
-
+button,
 input,
 textarea {
   font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+  border-radius: 8px;
+}
+
+img,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -1,95 +1,99 @@
 const express = require("express");
+const { rateLimit } = require("express-rate-limit");
 const { searchWorks } = require("../services/crossref");
 const { searchPapers } = require("../services/semanticScholar");
 const { mergeScholarly } = require("../services/scholarlyMerge");
-const { classifyTopic, pickThreeStudiesAndSummarize, resolveThreePapers } = require("../services/aiDiscover");
-const { getOrCreateTopic, createCollection, insertArticle, getTopicTree } = require("../db");
+const { classifyTopic, keywordQuery, pickTopThree, summarize } = require("../services/ranking");
+const { getOrCreateTopic, saveCollection, listCollections, deleteCollection } = require("../db");
+const { requireAuth } = require("../middleware/auth");
 
 const router = express.Router();
 
-router.post("/discover", async (req, res) => {
-  try {
-    const query = (req.body?.query || "").trim();
-    if (!query) {
-      return res.status(400).json({ error: "Missing query" });
-    }
-
-    const [crossrefResult, s2Result] = await Promise.allSettled([
-      searchWorks(query, 18),
-      searchPapers(query, 18),
-    ]);
-
-    const crossrefWorks = crossrefResult.status === "fulfilled" ? crossrefResult.value : [];
-    const s2Works = s2Result.status === "fulfilled" ? s2Result.value : [];
-
-    if (crossrefResult.status === "rejected") console.error("Crossref:", crossrefResult.reason?.message);
-    if (s2Result.status === "rejected") console.error("Semantic Scholar:", s2Result.reason?.message);
-
-    const merged = mergeScholarly(crossrefWorks, s2Works);
-    if (!merged.length) {
-      return res.status(404).json({
-        error: "No scholarly works found from Crossref or Semantic Scholar. Try different keywords.",
-      });
-    }
-
-    const { topic } = await classifyTopic(query);
-    const evaluation = await pickThreeStudiesAndSummarize(query, merged);
-    const triple = resolveThreePapers(merged, evaluation);
-
-    const topicRow = await getOrCreateTopic(topic);
-    const collectionId = await createCollection(topicRow.id, query, evaluation.summary);
-
-    for (let i = 0; i < triple.length; i++) {
-      const { work, index, sel } = triple[i];
-      const provenance = Array.isArray(work.sources) ? work.sources.join(";") : "";
-      await insertArticle({
-        collection_id: collectionId,
-        url: work.url,
-        title: work.title,
-        source_name: work.source_name,
-        publisher: work.publisher || null,
-        is_trustworthy: Boolean(sel?.trustworthy),
-        trust_reason: sel?.reason || "Selected from merged scholarly index.",
-        consensus_note: null,
-        provenance,
-      });
-    }
-
-    res.json({
-      question: query,
-      topic: topicRow.name,
-      summary: evaluation.summary,
-      studies: triple.map(({ work, sel }) => ({
-        url: work.url,
-        title: work.title,
-        source_name: work.source_name,
-        trustworthy: Boolean(sel?.trustworthy),
-        trust_reason: sel?.reason,
-        provenance: work.sources || [],
-      })),
-      collectionId,
-      articles: triple.map(({ work, sel }) => ({
-        url: work.url,
-        title: work.title,
-        source_name: work.source_name,
-        trustworthy: Boolean(sel?.trustworthy),
-        trust_reason: sel?.reason,
-      })),
-    });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: err.message || "Discover failed" });
-  }
+const discoverLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: Number(process.env.DISCOVER_RATE_LIMIT) || 15,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "You're searching quickly! Please wait a moment and try again." },
 });
 
-router.get("/library", async (req, res) => {
-  try {
-    const topics = await getTopicTree();
-    res.json({ topics });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: err.message || "Library read failed" });
+const MAX_QUERY = 500;
+
+/**
+ * Searches both indexes, picks three papers and summarises them.
+ * Signed-in users get the result saved to their history; guests just see it.
+ */
+router.post("/discover", discoverLimiter, async (req, res) => {
+  const query = String(req.body?.query || "").trim();
+  if (!query) return res.status(400).json({ error: "Please type a question to search for." });
+  if (query.length > MAX_QUERY) {
+    return res.status(400).json({ error: `Please keep your question under ${MAX_QUERY} characters.` });
   }
+
+  const keywords = keywordQuery(query);
+  const [crossrefResult, s2Result] = await Promise.allSettled([searchWorks(keywords, 20), searchPapers(keywords, 20)]);
+  if (crossrefResult.status === "rejected") console.error("Crossref:", crossrefResult.reason?.message);
+  if (s2Result.status === "rejected") console.error("Semantic Scholar:", s2Result.reason?.message);
+
+  const merged = mergeScholarly(
+    crossrefResult.status === "fulfilled" ? crossrefResult.value : [],
+    s2Result.status === "fulfilled" ? s2Result.value : []
+  );
+  if (!merged.length) {
+    const bothDown = crossrefResult.status === "rejected" && s2Result.status === "rejected";
+    return res.status(bothDown ? 502 : 404).json({
+      error: bothDown
+        ? "The research databases aren't responding right now. Please try again in a minute."
+        : "We couldn't find any papers for that. Try different or simpler words.",
+    });
+  }
+
+  const picks = pickTopThree(query, merged);
+  const summary = summarize(query, picks.map((p) => p.work));
+  const topicName = classifyTopic(query);
+
+  const studies = picks.map(({ work, trustworthy, reason }) => ({
+    url: work.url,
+    title: work.title,
+    source_name: work.source_name,
+    publisher: work.publisher || null,
+    authors: work.authors || null,
+    year: work.year || null,
+    trustworthy,
+    trust_reason: reason,
+    provenance: work.sources || [],
+  }));
+
+  let collectionId = null;
+  if (req.user) {
+    const topic = await getOrCreateTopic(topicName);
+    collectionId = await saveCollection({
+      userId: req.user.id,
+      topicId: topic.id,
+      query,
+      summary,
+      articles: studies,
+    });
+  }
+
+  res.json({ question: query, topic: topicName, summary, studies, saved: Boolean(collectionId), collectionId });
+});
+
+/** The signed-in user's saved searches, newest first. Optional ?q= filters them. */
+router.get("/history", requireAuth, async (req, res) => {
+  const collections = await listCollections(req.user.id, {
+    search: String(req.query.q || "").slice(0, 200),
+    limit: req.query.limit,
+  });
+  res.json({ collections });
+});
+
+router.delete("/history/:id", requireAuth, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid id" });
+  const removed = await deleteCollection(req.user.id, id);
+  if (!removed) return res.status(404).json({ error: "Not found" });
+  res.status(204).end();
 });
 
 module.exports = router;
